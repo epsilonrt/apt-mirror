@@ -1,0 +1,59 @@
+name: Check and deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read the revision to publish
+        id: source
+        run: |
+          revision=$(cat source-revision)
+          [[ $revision =~ ^[0-9a-f]{40}$ ]] || { echo "invalid source-revision" >&2; exit 1; }
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: epsilonrt/apt-repo
+          ref: ${{ steps.source.outputs.revision }}
+          path: source
+          fetch-depth: 0
+          persist-credentials: false
+      # GitHub also serves commits of forks: accept only a commit of the main branch
+      - name: Check that the revision belongs to main
+        run: git -C source merge-base --is-ancestor HEAD origin/main
+      - name: Check signatures, checksums, secrets and size
+        run: source/tools/check-repo
+      - name: Assemble the site
+        run: |
+          mkdir _site
+          cd source && cp -r dists pool index.html piduino-key.asc ../_site/
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: _site
+
+  deploy:
+    needs: check
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
